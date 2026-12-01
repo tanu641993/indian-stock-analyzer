@@ -543,6 +543,26 @@ def get_verdict(score):
     elif score >= 45: return "Watchlist (45+)"
     else: return "Avoid (<45)"
 
+
+def highlight_score_rows(dataframe, score_column):
+    if st.get_option("theme.base") == "dark":
+        background, foreground = "#17452b", "#e2f5e6"
+    else:
+        background, foreground = "#e5f4e8", "#174d2a"
+
+    def row_style(row):
+        score = pd.to_numeric(row[score_column], errors="coerce")
+        if pd.notna(score) and score >= 60:
+            style = (
+                f"background-color: {background}; color: {foreground}; "
+                "font-weight: 600"
+            )
+            return [style] * len(row)
+        return [""] * len(row)
+
+    return dataframe.style.apply(row_style, axis=1)
+
+
 def map_indian_sector(row):
     symbol = row['Symbol']
     yf_sector = row['Sector']
@@ -793,8 +813,12 @@ if page == "Find Stocks":
         )
         if strategy != "Master Investment Score":
             table_df.insert(4, strategy, display_df[score_col].to_numpy())
+        st.caption(
+            "Green rows have a Master Score of 60 or higher; they are research "
+            "candidates, not automatic buy signals."
+        )
         st.dataframe(
-            table_df,
+            highlight_score_rows(table_df, "Master score"),
             use_container_width=True,
             hide_index=True,
             column_config={
@@ -1328,8 +1352,18 @@ elif page == "Market Context" and market_view == "Sectors":
 
         # --- DETAILED TABLE ---
         st.markdown("### 📋 Full Sector Breakdown")
+        sector_breakdown = sector_df[
+            [
+                "Symbol",
+                "Master_Score",
+                "Verdict",
+                "Compounder_Score",
+                "Growth_Score",
+                "Value_Score",
+            ]
+        ]
         st.dataframe(
-            sector_df[["Symbol", "Master_Score", "Verdict", "Compounder_Score", "Growth_Score", "Value_Score"]],
+            highlight_score_rows(sector_breakdown, "Master_Score"),
             column_config={
                 "Master_Score": st.column_config.ProgressColumn("Master Score", format="%f", min_value=0, max_value=100),
             },

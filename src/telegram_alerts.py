@@ -18,18 +18,7 @@ def prepare_score_alerts(db_path, ranked_scores):
     alerts_by_symbol = {}
     with closing(sqlite3.connect(db_path)) as conn:
         with conn:
-            conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS telegram_score_alert_state (
-                    symbol TEXT NOT NULL,
-                    alert_type TEXT NOT NULL,
-                    is_above INTEGER NOT NULL,
-                    score REAL NOT NULL,
-                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    PRIMARY KEY (symbol, alert_type)
-                )
-                """
-            )
+            ensure_alert_state_table(conn)
             for row in ranked_scores.itertuples(index=False):
                 symbol = str(row.Symbol)
                 company = str(getattr(row, "Company", symbol))
@@ -77,6 +66,92 @@ def prepare_score_alerts(db_path, ranked_scores):
                             (int(is_above), score, symbol, alert_type),
                         )
     return list(alerts_by_symbol.values())
+
+
+def ensure_alert_state_table(conn):
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS telegram_score_alert_state (
+            symbol TEXT NOT NULL,
+            alert_type TEXT NOT NULL,
+            is_above INTEGER NOT NULL,
+            score REAL NOT NULL,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (symbol, alert_type)
+        )
+        """
+    )
+
+
+def baseline_master_score_alerts(db_path, ranked_scores):
+    with closing(sqlite3.connect(db_path)) as conn:
+        with conn:
+            ensure_alert_state_table(conn)
+            for row in ranked_scores.itertuples(index=False):
+                score = float(row.Master_Score)
+                conn.execute(
+                    """
+                    INSERT INTO telegram_score_alert_state
+                        (symbol, alert_type, is_above, score)
+                    VALUES (?, 'master_score', ?, ?)
+                    ON CONFLICT (symbol, alert_type) DO UPDATE SET
+                        is_above = excluded.is_above,
+                        score = excluded.score,
+                        updated_at = CURRENT_TIMESTAMP
+                    """,
+                    (str(row.Symbol), int(score >= 60), score),
+                )
+
+
+def prepare_current_score_catch_up(db_path, ranked_scores):
+    alerts = []
+    with closing(sqlite3.connect(db_path)) as conn:
+        with conn:
+            ensure_alert_state_table(conn)
+            for row in ranked_scores.itertuples(index=False):
+                score = float(row.Master_Score)
+                if score < 60:
+                    continue
+
+                symbol = str(row.Symbol)
+                alert_type = "master_score_catch_up"
+                previous = conn.execute(
+                    """
+                    SELECT is_above
+                    FROM telegram_score_alert_state
+                    WHERE symbol = ? AND alert_type = ?
+                    """,
+                    (symbol, alert_type),
+                ).fetchone()
+                if previous is not None and previous[0]:
+                    continue
+
+                conn.execute(
+                    """
+                    INSERT INTO telegram_score_alert_state
+                        (symbol, alert_type, is_above, score)
+                    VALUES (?, ?, 0, ?)
+                    ON CONFLICT (symbol, alert_type) DO UPDATE SET
+                        score = excluded.score,
+                        updated_at = CURRENT_TIMESTAMP
+                    """,
+                    (symbol, alert_type, score),
+                )
+                alerts.append(
+                    {
+                        "symbol": symbol,
+                        "company": str(getattr(row, "Company", symbol)),
+                        "crossings": [
+                            {
+                                "alert_type": alert_type,
+                                "label": "Master Score",
+                                "score": score,
+                                "threshold": 60,
+                            }
+                        ],
+                    }
+                )
+    return alerts
 
 
 def mark_alert_delivered(db_path, symbol, crossings):
@@ -134,9 +209,47 @@ async def send_test_message(token, chat_id):
         )
 
 
+async def deliver_catch_up_alerts(token, chat_id, db_path, alerts):
+    from telegram import Bot
+
+    header = "StockIQ one-time Master Score catch-up (60+)"
+    batches = []
+    batch = []
+    message = header
+    for alert in alerts:
+        crossing = alert["crossings"][0]
+        line = (
+            f"{alert['company']} ({alert['symbol']}): "
+            f"{crossing['score']:.1f}"
+        )
+        if batch and len(message) + len(line) + 1 > 3900:
+            batches.append((batch, message))
+            batch = []
+            message = header
+        batch.append(alert)
+        message += "\n" + line
+    if batch:
+        batches.append((batch, message))
+
+    async with Bot(token=token) as bot:
+        for batch_alerts, batch_message in batches:
+            await bot.send_message(chat_id=chat_id, text=batch_message)
+            for alert in batch_alerts:
+                mark_alert_delivered(
+                    db_path,
+                    alert["symbol"],
+                    alert["crossings"],
+                )
+
+
 def main():
     parser = argparse.ArgumentParser(description="Send Telegram stock score alerts.")
     parser.add_argument("--db", default=DB_PATH, help="Path to the stocks SQLite database")
+    parser.add_argument(
+        "--catch-up-current",
+        action="store_true",
+        help="Send a one-time digest of current stocks scoring 60 or higher",
+    )
     parser.add_argument(
         "--test-message",
         action="store_true",
@@ -180,6 +293,16 @@ def main():
         engine.close()
 
     scores["Company"] = scores["Symbol"].map(company_by_symbol).fillna(scores["Symbol"])
+    if args.catch_up_current:
+        baseline_master_score_alerts(args.db, scores)
+        alerts = prepare_current_score_catch_up(args.db, scores)
+        if not alerts:
+            print("No unsent stocks currently meet the Master Score 60 threshold.")
+            return
+        asyncio.run(deliver_catch_up_alerts(token, chat_id, args.db, alerts))
+        print(f"Sent one-time catch-up for {len(alerts)} stock(s).")
+        return
+
     alerts = prepare_score_alerts(args.db, scores)
     if not alerts:
         print("No new Master Score or Multibagger Score threshold crossings.")

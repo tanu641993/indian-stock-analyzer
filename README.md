@@ -92,6 +92,11 @@ A later drop below and recross can alert again. If Telegram delivery fails,
 the workflow reports a warning and leaves that crossing eligible for a retry
 on the next run.
 
+To send a one-time digest of stocks that currently score 60 or higher, start
+**Daily Data Update** manually from the Actions tab and enable the
+`telegram_catch_up` option. Each stock is included only once; the usual future
+crossing alerts remain enabled afterward.
+
 To test Telegram delivery from PowerShell without changing the database, run
 this from the repository folder. Enter the replacement bot token at the
 masked prompt and your chat ID at the next prompt:

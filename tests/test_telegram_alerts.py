@@ -12,8 +12,11 @@ import pandas as pd
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
 from telegram_alerts import (
+    baseline_master_score_alerts,
+    deliver_catch_up_alerts,
     deliver_alerts,
     mark_alert_delivered,
+    prepare_current_score_catch_up,
     prepare_score_alerts,
     send_test_message,
 )
@@ -192,6 +195,69 @@ class TelegramAlertsTests(unittest.TestCase):
         self.assertEqual(sent_messages[0]["chat_id"], "chat")
         self.assertIn("connection successful", sent_messages[0]["text"])
         self.assertEqual(os.path.getsize(self.db_path), 0)
+
+    def test_catch_up_includes_current_qualifiers_only_once(self):
+        scores = pd.DataFrame(
+            [
+                {
+                    "Symbol": "AAA",
+                    "Company": "Acme Ltd",
+                    "Master_Score": 64,
+                    "Multibagger_Score": 0,
+                },
+                {
+                    "Symbol": "BBB",
+                    "Company": "Beta Ltd",
+                    "Master_Score": 59,
+                    "Multibagger_Score": 0,
+                },
+            ]
+        )
+        baseline_master_score_alerts(self.db_path, scores)
+        catch_up = prepare_current_score_catch_up(self.db_path, scores)
+        self.assertEqual([item["symbol"] for item in catch_up], ["AAA"])
+
+        mark_alert_delivered(
+            self.db_path,
+            "AAA",
+            catch_up[0]["crossings"],
+        )
+        self.assertEqual(prepare_current_score_catch_up(self.db_path, scores), [])
+        self.assertEqual(prepare_score_alerts(self.db_path, scores), [])
+
+    def test_catch_up_delivery_sends_digest_and_persists_success(self):
+        scores = pd.DataFrame(
+            [
+                {
+                    "Symbol": "AAA",
+                    "Company": "Acme Ltd",
+                    "Master_Score": 64,
+                    "Multibagger_Score": 0,
+                }
+            ]
+        )
+        alerts = prepare_current_score_catch_up(self.db_path, scores)
+        sent_messages = []
+
+        class FakeBot:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, exc_type, exc_value, traceback):
+                return False
+
+            async def send_message(self, **kwargs):
+                sent_messages.append(kwargs)
+
+        with patch("telegram.Bot", return_value=FakeBot()):
+            asyncio.run(
+                deliver_catch_up_alerts("token", "chat", self.db_path, alerts)
+            )
+
+        self.assertEqual(len(sent_messages), 1)
+        self.assertEqual(sent_messages[0]["chat_id"], "chat")
+        self.assertIn("Acme Ltd (AAA): 64.0", sent_messages[0]["text"])
+        self.assertEqual(prepare_current_score_catch_up(self.db_path, scores), [])
 
 
 if __name__ == "__main__":

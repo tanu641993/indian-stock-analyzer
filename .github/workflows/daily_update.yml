@@ -4,7 +4,13 @@ on:
   schedule:
     # Runs at 4:00 PM IST (10:30 UTC) every day
     - cron: '30 10 * * *'
-  workflow_dispatch: # Allows you to trigger it manually from the Actions tab
+  workflow_dispatch:
+    inputs:
+      telegram_catch_up:
+        description: Send a one-time digest for current stocks with Master Score 60+
+        required: false
+        type: boolean
+        default: false
 
 jobs:
   update-data:
@@ -33,7 +39,13 @@ jobs:
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-        run: python src/telegram_alerts.py
+          TELEGRAM_CATCH_UP: ${{ inputs.telegram_catch_up }}
+        run: |
+          if [ "$TELEGRAM_CATCH_UP" = "true" ]; then
+            python src/telegram_alerts.py --catch-up-current
+          else
+            python src/telegram_alerts.py
+          fi
         continue-on-error: true
 
       - name: Commit and push updated database
