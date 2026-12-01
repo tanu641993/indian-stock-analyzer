@@ -151,10 +151,13 @@ def main():
             raise RuntimeError(
                 "Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID before sending a test."
             )
-        print(
+        message = (
             "Telegram alerts skipped: set TELEGRAM_BOT_TOKEN and "
             "TELEGRAM_CHAT_ID in the GitHub Actions secrets."
         )
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            print(f"::warning::{message}")
+        print(message)
         return
     if not token or not chat_id:
         raise RuntimeError(

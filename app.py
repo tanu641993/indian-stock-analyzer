@@ -539,7 +539,7 @@ def analyze_news_with_ollama(symbol, headlines, model):
 # ---------------------------------------------------------
 def get_verdict(score):
     if score >= 75: return "Strong (75+)"
-    elif score >= 60: return "Buy / Hold (60+)"
+    elif score >= 60: return "Research candidate (60+)"
     elif score >= 45: return "Watchlist (45+)"
     else: return "Avoid (<45)"
 
@@ -691,7 +691,7 @@ if page == "Find Stocks":
     all_sectors = sorted(df["Indian_Sector"].dropna().unique().tolist())
     all_verdicts = [
         "Strong (75+)",
-        "Buy / Hold (60+)",
+        "Research candidate (60+)",
         "Watchlist (45+)",
         "Avoid (<45)",
     ]
@@ -1273,20 +1273,20 @@ elif page == "Market Context" and market_view == "Sectors":
         sector_df = df[df["Indian_Sector"] == selected_sector].copy()
         sector_df = sector_df.sort_values(by="Master_Score", ascending=False)
         
-        # --- TOP 3 LONG-TERM BUYS SECTION ---
+        # --- TOP 3 HIGHEST-SCORING CANDIDATES SECTION ---
         st.markdown(f"### Highest-scoring stocks in {selected_sector}")
         
-        top_buys = sector_df[sector_df["Master_Score"] >= 60].head(3)
+        top_candidates = sector_df[sector_df["Master_Score"] >= 60].head(3)
         
-        if top_buys.empty:
+        if top_candidates.empty:
             st.warning(
                 f"No stock in {selected_sector} currently reaches the 60-point "
                 "threshold; showing the top three by score instead."
             )
-            top_buys = sector_df.head(3)
+            top_candidates = sector_df.head(3)
         else:
             cols = st.columns(3)
-            for idx, (_, row) in enumerate(top_buys.iterrows()):
+            for idx, (_, row) in enumerate(top_candidates.iterrows()):
                 with cols[idx]:
                     st.metric(
                         label=f"#{idx+1}: {row['Symbol']}",
