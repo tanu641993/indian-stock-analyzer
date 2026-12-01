@@ -594,10 +594,6 @@ def map_indian_sector(row):
 st.sidebar.title("StockIQ")
 st.sidebar.caption("Indian stock research")
 st.sidebar.markdown("Navigation")
-st.sidebar.caption("If scores look inconsistent, refresh the stored data.")
-if st.sidebar.button("Refresh stock data", use_container_width=True):
-    get_data.clear()
-    st.rerun()
 page = st.sidebar.radio(
     "Go to:",
     [
@@ -673,6 +669,12 @@ def get_data(database_signature):
 def get_database_signature():
     database_stat = os.stat(DB_PATH)
     return database_stat.st_mtime_ns, database_stat.st_size
+
+
+st.sidebar.caption("If scores look inconsistent, refresh the stored data.")
+if st.sidebar.button("Refresh stock data", use_container_width=True):
+    get_data.clear()
+    st.rerun()
 
 
 try:
