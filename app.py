@@ -594,6 +594,10 @@ def map_indian_sector(row):
 st.sidebar.title("StockIQ")
 st.sidebar.caption("Indian stock research")
 st.sidebar.markdown("Navigation")
+st.sidebar.caption("If scores look inconsistent, refresh the stored data.")
+if st.sidebar.button("Refresh stock data", use_container_width=True):
+    get_data.clear()
+    st.rerun()
 page = st.sidebar.radio(
     "Go to:",
     [
@@ -606,7 +610,7 @@ page = st.sidebar.radio(
 
 
 @st.cache_data(ttl=3600)
-def get_data():
+def get_data(database_signature):
     engine = ScoringEngine()
     df = engine.rank_all()
     engine.close()
@@ -665,8 +669,14 @@ def get_data():
     df["Verdict"] = df["Master_Score"].apply(get_verdict)
     return df
 
+
+def get_database_signature():
+    database_stat = os.stat(DB_PATH)
+    return database_stat.st_mtime_ns, database_stat.st_size
+
+
 try:
-    df = get_data()
+    df = get_data(get_database_signature())
 except Exception as e:
     st.error(f"⚠️ Error loading database: {e}")
     st.stop()
