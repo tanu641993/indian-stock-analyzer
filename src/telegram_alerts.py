@@ -1,10 +1,10 @@
 import argparse
 import asyncio
 import os
-import sqlite3
 from contextlib import closing
 
 from scoring import ScoringEngine
+from db_connection import connect
 
 
 DB_PATH = os.path.join(os.path.dirname(__file__), "..", "database", "stocks.db")
@@ -16,7 +16,7 @@ ALERT_RULES = (
 
 def prepare_score_alerts(db_path, ranked_scores):
     alerts_by_symbol = {}
-    with closing(sqlite3.connect(db_path)) as conn:
+    with closing(connect(db_path)) as conn:
         with conn:
             ensure_alert_state_table(conn)
             for row in ranked_scores.itertuples(index=False):
@@ -84,7 +84,7 @@ def ensure_alert_state_table(conn):
 
 
 def baseline_master_score_alerts(db_path, ranked_scores):
-    with closing(sqlite3.connect(db_path)) as conn:
+    with closing(connect(db_path)) as conn:
         with conn:
             ensure_alert_state_table(conn)
             for row in ranked_scores.itertuples(index=False):
@@ -105,7 +105,7 @@ def baseline_master_score_alerts(db_path, ranked_scores):
 
 def prepare_current_score_catch_up(db_path, ranked_scores):
     alerts = []
-    with closing(sqlite3.connect(db_path)) as conn:
+    with closing(connect(db_path)) as conn:
         with conn:
             ensure_alert_state_table(conn)
             for row in ranked_scores.itertuples(index=False):
@@ -155,7 +155,7 @@ def prepare_current_score_catch_up(db_path, ranked_scores):
 
 
 def mark_alert_delivered(db_path, symbol, crossings):
-    with closing(sqlite3.connect(db_path)) as conn:
+    with closing(connect(db_path)) as conn:
         with conn:
             conn.executemany(
                 """
@@ -288,7 +288,7 @@ def main():
         companies = engine.conn.execute(
             "SELECT symbol, company FROM fundamentals"
         ).fetchall()
-        company_by_symbol = {row["symbol"]: row["company"] for row in companies}
+        company_by_symbol = {row[0]: row[1] for row in companies}
     finally:
         engine.close()
 

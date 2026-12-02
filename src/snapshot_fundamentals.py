@@ -1,6 +1,7 @@
 import os
-import sqlite3
 from datetime import datetime, timezone
+
+from db_connection import connect
 
 
 DB_PATH = os.path.join(os.path.dirname(__file__), "..", "database", "stocks.db")
@@ -144,7 +145,7 @@ def capture_snapshot(conn, snapshot_date=None):
 
 def main():
     snapshot_date = datetime.now(timezone.utc).date().isoformat()
-    with sqlite3.connect(DB_PATH) as conn:
+    with connect(DB_PATH) as conn:
         count = capture_snapshot(conn, snapshot_date)
     print(f"Captured {count} point-in-time fundamental snapshots for {snapshot_date}.")
 

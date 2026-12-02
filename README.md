@@ -28,6 +28,40 @@ advice. Check the stock's data status and company filings before relying on a
 score. Headlines are displayed in India Standard Time; a headline list is not
 an AI sentiment result until the local analysis is run.
 
+## Hosted database with Turso
+
+The app and daily GitHub Actions updater use Turso when both
+`TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` are configured. Add them as GitHub
+Actions repository secrets. If the Streamlit app is hosted separately, also
+add them to that host's secrets; Streamlit Community Cloud reads these names
+from its app secrets. Use a read/write database token and never commit or share
+it.
+
+Before the first run, migrate the existing local database once. From the
+repository folder, enter the database URL and token when prompted, then run:
+
+```powershell
+$env:TURSO_DATABASE_URL = Read-Host "Turso database URL"
+$secureToken = Read-Host "Turso read/write token" -AsSecureString
+$tokenPointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secureToken)
+try {
+    $env:TURSO_AUTH_TOKEN = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($tokenPointer)
+    python src\migrate_sqlite_to_turso.py
+}
+finally {
+    Remove-Item Env:\TURSO_DATABASE_URL -ErrorAction SilentlyContinue
+    Remove-Item Env:\TURSO_AUTH_TOKEN -ErrorAction SilentlyContinue
+    [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($tokenPointer)
+    $secureToken.Dispose()
+}
+```
+
+The migration script only writes to an empty Turso database and checks copied
+table row counts. Wait for it to report “Migration complete” before running the
+daily workflow. The workflow then updates Turso directly and no longer commits
+the database file back to GitHub. Without Turso credentials, local development
+continues to use `database/stocks.db`.
+
 ## Walk-forward backtest
 
 The daily updater now stores a dated copy of each stock's fundamentals after

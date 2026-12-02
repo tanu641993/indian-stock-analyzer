@@ -16,7 +16,7 @@ jobs:
   update-data:
     runs-on: ubuntu-latest
     permissions:
-      contents: write # Required to push the updated database back to the repo
+      contents: read
 
     steps:
       - name: Checkout repository
@@ -33,10 +33,15 @@ jobs:
           pip install -r requirements.txt
 
       - name: Run daily update pipeline
+        env:
+          TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+          TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
         run: python src/update_daily.py
 
       - name: Send Telegram score alerts
         env:
+          TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+          TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           TELEGRAM_CATCH_UP: ${{ inputs.telegram_catch_up }}
@@ -47,12 +52,3 @@ jobs:
             python src/telegram_alerts.py
           fi
         continue-on-error: true
-
-      - name: Commit and push updated database
-        run: |
-          git config --global user.name "GitHub Actions Bot"
-          git config --global user.email "actions@github.com"
-          git add database/stocks.db
-          # Only commit if there are changes to avoid unnecessary redeploys
-          git diff --staged --quiet || git commit -m "Automated daily database update [skip ci]"
-          git push

@@ -9,6 +9,7 @@ import yfinance as yf
 from requests.exceptions import RequestException
 from yfinance.exceptions import YFException
 
+from db_connection import connect
 from scoring import ScoringEngine
 
 
@@ -24,7 +25,7 @@ class BacktestEngine:
         benchmark_ticker="NIFTYBEES.NS",
         benchmark_history=None,
     ):
-        self.conn = sqlite3.connect(db_path)
+        self.conn = connect(db_path)
         self.scoring_engine = scoring_engine or ScoringEngine()
         self.benchmark_ticker = benchmark_ticker
         self.benchmark_history = benchmark_history

@@ -128,6 +128,24 @@ class DownloadAllPricesTests(unittest.TestCase):
             date(2014, 2, 28),
         )
 
+    def test_upsert_splits_large_history_into_safe_batches(self):
+        stock_data = StockData(db_path=self.db_path)
+        try:
+            dates = pd.date_range("2010-01-01", periods=501, freq="D")
+            rows_saved = stock_data._save_history(
+                "AAA",
+                history(dates, list(range(501))),
+            )
+        finally:
+            stock_data.close()
+
+        with closing(sqlite3.connect(self.db_path)) as conn:
+            row_count = conn.execute(
+                "SELECT COUNT(*) FROM price_history WHERE date < '2020-01-01'"
+            ).fetchone()[0]
+        self.assertEqual(rows_saved, 501)
+        self.assertEqual(row_count, 501)
+
 
 if __name__ == "__main__":
     unittest.main()

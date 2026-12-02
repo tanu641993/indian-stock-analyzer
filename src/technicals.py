@@ -1,15 +1,16 @@
 # src/technicals.py
 
-import sqlite3
 import pandas as pd
 import json
 import os
+
+from db_connection import connect
 
 DB_PATH = os.path.join(os.path.dirname(__file__), "..", "database", "stocks.db")
 
 class TechnicalEngine:
     def __init__(self):
-        self.conn = sqlite3.connect(DB_PATH)
+        self.conn = connect(DB_PATH)
 
     def calculate_rsi(self, series, period=14):
         """Calculate Relative Strength Index (RSI)"""

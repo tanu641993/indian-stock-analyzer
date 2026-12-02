@@ -1,15 +1,15 @@
 # src/automate_flags.py
 
-import sqlite3
 import os
 import pandas as pd
+
+from db_connection import connect
 
 DB_PATH = os.path.join(os.path.dirname(__file__), "..", "database", "stocks.db")
 
 class FlagAutomator:
     def __init__(self):
-        self.conn = sqlite3.connect(DB_PATH)
-        self.conn.row_factory = sqlite3.Row
+        self.conn = connect(DB_PATH)
         self._ensure_columns_exist()
 
     def _ensure_columns_exist(self):

@@ -2,11 +2,11 @@
 
 import json
 import streamlit as st
+from streamlit.errors import StreamlitSecretNotFoundError
 import pandas as pd
 import sys
 import os
 import re
-import sqlite3
 import math
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -17,6 +17,15 @@ from requests.exceptions import RequestException
 import yfinance as yf
 from yfinance.exceptions import YFException
 
+try:
+    for secret_name in ("TURSO_DATABASE_URL", "TURSO_AUTH_TOKEN"):
+        if not os.environ.get(secret_name):
+            secret_value = st.secrets.get(secret_name)
+            if secret_value:
+                os.environ[secret_name] = str(secret_value)
+except StreamlitSecretNotFoundError:
+    pass
+
 # ---------------------------------------------------------
 # 1. PATH SETUP & IMPORTS
 # ---------------------------------------------------------
@@ -25,6 +34,7 @@ if SRC_PATH not in sys.path:
     sys.path.append(SRC_PATH)
 
 from scoring import ScoringEngine
+from db_connection import connect as connect_database, uses_remote_database
 from watchlist import (
     add_watchlist_symbol,
     evaluate_watchlist_alerts,
@@ -318,7 +328,7 @@ def age_in_days(value):
 
 @st.cache_data(ttl=3600)
 def get_stock_price_history(symbol):
-    with sqlite3.connect(DB_PATH) as conn:
+    with connect_database(DB_PATH) as conn:
         history = pd.read_sql_query(
             """
             SELECT date, open, high, low, close
@@ -611,7 +621,7 @@ def get_data(database_signature):
     df = engine.rank_all()
     engine.close()
 
-    with sqlite3.connect(DB_PATH) as conn:
+    with connect_database(DB_PATH) as conn:
         fundamental_columns = {
             column[1]
             for column in conn.execute("PRAGMA table_info(fundamentals)").fetchall()
@@ -667,13 +677,23 @@ def get_data(database_signature):
 
 
 def get_database_signature():
+    if turso_database_configured:
+        return "turso"
     database_stat = os.stat(DB_PATH)
     return database_stat.st_mtime_ns, database_stat.st_size
 
 
+try:
+    turso_database_configured = uses_remote_database(DB_PATH)
+except RuntimeError as exc:
+    st.error(f"Database configuration error: {exc}")
+    st.stop()
+
 st.sidebar.caption("If scores look inconsistent, refresh the stored data.")
+if not turso_database_configured:
+    st.sidebar.warning("Using the local SQLite database; Turso is not configured.")
 if st.sidebar.button("Refresh stock data", use_container_width=True):
-    get_data.clear()
+    st.cache_data.clear()
     st.rerun()
 
 
@@ -1901,7 +1921,7 @@ elif page == "Portfolio Preview":
                 st.dataframe(detail_df, use_container_width=True, hide_index=True)
 
                 with st.expander("View Raw Financial Data (ROE, PE, Debt, etc.)"):
-                    conn = sqlite3.connect(DB_PATH)
+                    conn = connect_database(DB_PATH)
                     placeholders = ','.join('?' * len(found_symbols))
                     raw_query = f"SELECT symbol AS Symbol, roe, roce, debt_to_equity, pe, pb FROM fundamentals WHERE symbol IN ({placeholders})"
                     raw_data = pd.read_sql(raw_query, conn, params=found_symbols)

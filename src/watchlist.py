@@ -1,7 +1,8 @@
 from contextlib import closing
-import sqlite3
 
 import pandas as pd
+
+from db_connection import connect
 
 
 def ensure_watchlist_schema(conn):
@@ -20,7 +21,7 @@ def ensure_watchlist_schema(conn):
 
 
 def get_watchlist_entries(db_path):
-    with closing(sqlite3.connect(db_path)) as conn:
+    with closing(connect(db_path)) as conn:
         with conn:
             ensure_watchlist_schema(conn)
         return pd.read_sql_query(
@@ -30,7 +31,7 @@ def get_watchlist_entries(db_path):
 
 
 def add_watchlist_symbol(db_path, symbol):
-    with closing(sqlite3.connect(db_path)) as conn:
+    with closing(connect(db_path)) as conn:
         with conn:
             ensure_watchlist_schema(conn)
             conn.execute(
@@ -49,7 +50,7 @@ def save_watchlist_alerts(db_path, symbol, price_above, price_below, pe_above, p
         value if value > 0 else None
         for value in (price_above, price_below, pe_above, pe_below)
     ]
-    with closing(sqlite3.connect(db_path)) as conn:
+    with closing(connect(db_path)) as conn:
         with conn:
             conn.execute(
                 """
@@ -62,7 +63,7 @@ def save_watchlist_alerts(db_path, symbol, price_above, price_below, pe_above, p
 
 
 def remove_watchlist_symbol(db_path, symbol):
-    with closing(sqlite3.connect(db_path)) as conn:
+    with closing(connect(db_path)) as conn:
         with conn:
             conn.execute("DELETE FROM watchlist WHERE symbol = ?", (symbol,))
 
@@ -71,7 +72,7 @@ def get_latest_watchlist_prices(db_path, symbols):
     if not symbols:
         return {}
     placeholders = ",".join("?" for _ in symbols)
-    with closing(sqlite3.connect(db_path)) as conn:
+    with closing(connect(db_path)) as conn:
         conn.execute(
             """
             CREATE INDEX IF NOT EXISTS idx_price_history_symbol_date

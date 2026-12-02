@@ -1,14 +1,14 @@
 # src/scoring.py
-import sqlite3
 import os
 import pandas as pd
+
+from db_connection import connect
 
 DB_PATH = os.path.join(os.path.dirname(__file__), "..", "database", "stocks.db")
 
 class ScoringEngine:
     def __init__(self, db_path=DB_PATH):
-        self.conn = sqlite3.connect(db_path)
-        self.conn.row_factory = sqlite3.Row
+        self.conn = connect(db_path)
 
     def _safe(self, val, default=0):
         return default if val is None or pd.isna(val) else val

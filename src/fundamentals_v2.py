@@ -1,16 +1,17 @@
 # src/fundamentals_v2.py
-import sqlite3
 import pandas as pd
 import yfinance as yf
 import os
 import time
 from datetime import datetime, timezone
 
+from db_connection import connect
+
 DB_PATH = os.path.join(os.path.dirname(__file__), "..", "database", "stocks.db")
 
 class FundamentalEngineV2:
     def __init__(self):
-        self.conn = sqlite3.connect(DB_PATH)
+        self.conn = connect(DB_PATH)
         self._create_table()
 
     def _create_table(self):

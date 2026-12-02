@@ -1,16 +1,17 @@
 # src/fundamentals.py
 
-import sqlite3
 import pandas as pd
 import yfinance as yf
 import os
 import time
 
+from db_connection import connect
+
 DB_PATH = os.path.join(os.path.dirname(__file__), "..", "database", "stocks.db")
 
 class FundamentalEngine:
     def __init__(self):
-        self.conn = sqlite3.connect(DB_PATH)
+        self.conn = connect(DB_PATH)
         self._create_table()
 
     def _create_table(self):
@@ -148,7 +149,7 @@ class FundamentalEngine:
 
 if __name__ == "__main__":
     print("Dropping old table to apply new schema...")
-    conn = sqlite3.connect(DB_PATH)
+    conn = connect(DB_PATH)
     conn.execute("DROP TABLE IF EXISTS fundamentals")
     conn.commit()
     conn.close()

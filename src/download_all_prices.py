@@ -1,9 +1,10 @@
 import os
-import sqlite3
 from datetime import date, datetime, timedelta
 
 import pandas as pd
 import yfinance as yf
+
+from db_connection import connect
 
 
 DB_PATH = os.path.join(os.path.dirname(__file__), "..", "database", "stocks.db")
@@ -23,7 +24,7 @@ def history_start_date(today=None):
 
 class StockData:
     def __init__(self, db_path=DB_PATH, ticker_factory=None):
-        self.conn = sqlite3.connect(db_path)
+        self.conn = connect(db_path)
         self.ticker_factory = ticker_factory or yf.Ticker
         self._prepare_price_history()
 
@@ -110,20 +111,27 @@ class StockData:
                 )
             )
 
-        self.conn.executemany(
-            """
+        insert_sql = """
             INSERT INTO price_history
                 (symbol, date, open, high, low, close, volume)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            VALUES
+        """
+        row_values = "(?, ?, ?, ?, ?, ?, ?)"
+        for start in range(0, len(rows), 500):
+            batch = rows[start : start + 500]
+            self.conn.execute(
+                insert_sql
+                + ", ".join(row_values for _ in batch)
+                + """
             ON CONFLICT (symbol, date) DO UPDATE SET
                 open = excluded.open,
                 high = excluded.high,
                 low = excluded.low,
                 close = excluded.close,
                 volume = excluded.volume
-            """,
-            rows,
-        )
+                """,
+                tuple(value for row in batch for value in row),
+            )
         self.conn.commit()
         return len(rows)
 

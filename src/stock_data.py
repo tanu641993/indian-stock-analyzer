@@ -1,16 +1,15 @@
 # src/stock_data.py
 
-import sqlite3
 import pandas as pd
 import yfinance as yf
 
-DB_PATH = "database/stocks.db"
+from db_connection import connect, DB_PATH
 
 
 class StockData:
 
     def __init__(self):
-        self.conn = sqlite3.connect(DB_PATH)
+        self.conn = connect(DB_PATH)
 
     def get_stock_list(self):
         """

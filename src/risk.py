@@ -1,16 +1,17 @@
 # src/risk.py
 
-import sqlite3
 import pandas as pd
 import yfinance as yf
 import numpy as np
 import os
 
+from db_connection import connect
+
 DB_PATH = os.path.join(os.path.dirname(__file__), "..", "database", "stocks.db")
 
 class RiskEngine:
     def __init__(self):
-        self.conn = sqlite3.connect(DB_PATH)
+        self.conn = connect(DB_PATH)
         self.market_returns = None # Cache for Nifty 50 returns
 
     def _get_market_returns(self):
