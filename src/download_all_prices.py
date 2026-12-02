@@ -1,4 +1,5 @@
 import os
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timedelta
 
 import pandas as pd
@@ -12,6 +13,7 @@ HISTORY_YEARS = 10
 RECENT_REFRESH_DAYS = 7
 PRICE_COLUMNS = ("symbol", "date", "open", "high", "low", "close", "volume")
 UNIQUE_PRICE_INDEX = "idx_price_history_symbol_date_unique"
+PRICE_DOWNLOAD_WORKERS = 8
 
 
 def history_start_date(today=None):
@@ -135,79 +137,93 @@ class StockData:
         self.conn.commit()
         return len(rows)
 
+    def _fetch_history_for_symbol(
+        self, symbol, first_date_str, last_date_str, target_start, today
+    ):
+        ticker = self.ticker_factory(f"{symbol}.NS")
+        history_frames = []
+
+        if first_date_str:
+            first_date = date.fromisoformat(str(first_date_str)[:10])
+            last_date = date.fromisoformat(str(last_date_str)[:10])
+            if first_date > target_start:
+                older = ticker.history(
+                    start=target_start.isoformat(),
+                    end=first_date.isoformat(),
+                    auto_adjust=True,
+                )
+                if not older.empty:
+                    history_frames.append(older)
+
+            recent_start = max(
+                target_start,
+                last_date - timedelta(days=RECENT_REFRESH_DAYS),
+            )
+            if recent_start < today:
+                recent = ticker.history(
+                    start=recent_start.isoformat(),
+                    auto_adjust=True,
+                )
+                if not recent.empty:
+                    history_frames.append(recent)
+        else:
+            history = ticker.history(
+                start=target_start.isoformat(),
+                auto_adjust=True,
+            )
+            if not history.empty:
+                history_frames.append(history)
+
+        return pd.concat(history_frames) if history_frames else None
+
     def update_all_stocks(self, today=None):
         today = today or datetime.today().date()
         target_start = history_start_date(today)
-        symbols = pd.read_sql("SELECT symbol FROM stocks", self.conn)["symbol"].tolist()
+        symbols = self.conn.execute(
+            """
+            SELECT s.symbol, MIN(p.date), MAX(p.date)
+            FROM stocks AS s
+            LEFT JOIN price_history AS p ON p.symbol = s.symbol
+            GROUP BY s.symbol
+            ORDER BY s.symbol
+            """
+        ).fetchall()
         failures = []
+        completed = 0
 
-        for symbol in symbols:
-            try:
-                first_date_str, last_date_str = self.conn.execute(
-                    """
-                    SELECT MIN(date), MAX(date)
-                    FROM price_history
-                    WHERE symbol = ?
-                    """,
-                    (symbol,),
-                ).fetchone()
-                ticker = self.ticker_factory(f"{symbol}.NS")
-                history_frames = []
+        with ThreadPoolExecutor(max_workers=PRICE_DOWNLOAD_WORKERS) as executor:
+            futures = {
+                executor.submit(
+                    self._fetch_history_for_symbol,
+                    symbol,
+                    first_date,
+                    last_date,
+                    target_start,
+                    today,
+                ): symbol
+                for symbol, first_date, last_date in symbols
+            }
+            for future in as_completed(futures):
+                symbol = futures[future]
+                completed += 1
+                try:
+                    history = future.result()
+                    if history is None:
+                        message = f"{symbol}: provider returned no price history"
+                        failures.append(message)
+                        print(f"[{completed}/{len(symbols)}] {message}")
+                        continue
 
-                if first_date_str:
-                    first_date = date.fromisoformat(str(first_date_str)[:10])
-                    last_date = date.fromisoformat(str(last_date_str)[:10])
-                    if first_date > target_start:
-                        print(
-                            f"Backfilling {symbol} from {target_start} "
-                            f"to {first_date}..."
-                        )
-                        older = ticker.history(
-                            start=target_start.isoformat(),
-                            end=first_date.isoformat(),
-                            auto_adjust=True,
-                        )
-                        if not older.empty:
-                            history_frames.append(older)
-
-                    recent_start = max(
-                        target_start,
-                        last_date - timedelta(days=RECENT_REFRESH_DAYS),
+                    saved_rows = self._save_history(symbol, history)
+                    print(
+                        f"[{completed}/{len(symbols)}] "
+                        f"Saved or refreshed {saved_rows} rows for {symbol}"
                     )
-                    if recent_start < today:
-                        print(
-                            f"Refreshing recent data for {symbol} "
-                            f"from {recent_start}..."
-                        )
-                        recent = ticker.history(
-                            start=recent_start.isoformat(),
-                            auto_adjust=True,
-                        )
-                        if not recent.empty:
-                            history_frames.append(recent)
-                else:
-                    print(f"Fetching up to {HISTORY_YEARS}Y history for {symbol}...")
-                    history = ticker.history(
-                        start=target_start.isoformat(),
-                        auto_adjust=True,
-                    )
-                    if not history.empty:
-                        history_frames.append(history)
-
-                if not history_frames:
-                    message = f"{symbol}: provider returned no price history"
+                except Exception as exc:
+                    self.conn.rollback()
+                    message = f"{symbol}: {exc}"
                     failures.append(message)
-                    print(message)
-                    continue
-
-                combined = pd.concat(history_frames)
-                saved_rows = self._save_history(symbol, combined)
-                print(f"Saved or refreshed {saved_rows} rows for {symbol}")
-            except Exception as exc:
-                self.conn.rollback()
-                message = f"{symbol}: {exc}"
-                failures.append(message)
-                print(f"Error updating {message}")
+                    print(f"[{completed}/{len(symbols)}] Error updating {message}")
 
         if failures:
             summary = (

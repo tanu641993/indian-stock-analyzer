@@ -2,12 +2,13 @@
 import pandas as pd
 import yfinance as yf
 import os
-import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 
 from db_connection import connect
 
 DB_PATH = os.path.join(os.path.dirname(__file__), "..", "database", "stocks.db")
+FUNDAMENTAL_UPDATE_WORKERS = 5
 
 class FundamentalEngineV2:
     def __init__(self):
@@ -155,52 +156,125 @@ class FundamentalEngineV2:
             print(f"Error {symbol}: {e}")
             return None
 
-    def update_all(self):
-        df = pd.read_sql("SELECT symbol FROM stocks", self.conn)
-        for i, row in df.iterrows():
-            sym = row['symbol']
-            
-            # --- INCREMENTAL CHECK ---
-            existing = pd.read_sql_query(
-                "SELECT deep_updated_at FROM fundamentals WHERE symbol = ?",
-                self.conn,
-                params=(sym,),
+    def _fetch_update(self, symbol, refresh_deep):
+        if refresh_deep:
+            return self.get_stock_data(symbol), None
+
+        try:
+            info = yf.Ticker(f"{symbol}.NS").info
+            return {
+                "symbol": symbol,
+                "market_cap": info.get("marketCap", 0) / 10000000,
+                "pe": info.get("trailingPE"),
+            }, None
+        except Exception as exc:
+            return None, str(exc)
+
+    def _save_daily_updates(self, updates):
+        for start in range(0, len(updates), 200):
+            batch = updates[start : start + 200]
+            row_values = "(?, ?, ?, CURRENT_TIMESTAMP)"
+            self.conn.execute(
+                """
+                INSERT INTO fundamentals (symbol, market_cap, pe, updated_at)
+                VALUES
+                """
+                + ", ".join(row_values for _ in batch)
+                + """
+                ON CONFLICT (symbol) DO UPDATE SET
+                    market_cap = excluded.market_cap,
+                    pe = excluded.pe,
+                    updated_at = CURRENT_TIMESTAMP
+                """,
+                tuple(
+                    value
+                    for row in batch
+                    for value in (row["symbol"], row["market_cap"], row["pe"])
+                ),
             )
-            
-            if not existing.empty:
-                last_deep_update = existing.iloc[0]["deep_updated_at"]
-                if not self.deep_data_refresh_due(last_deep_update):
+        if updates:
+            self.conn.commit()
+
+    def _save_deep_updates(self, updates):
+        if not updates:
+            return
+
+        columns = list(updates[0])
+        quoted_columns = ", ".join(columns)
+        row_values = "(" + ", ".join("?" for _ in columns) + ")"
+        for start in range(0, len(updates), 100):
+            batch = updates[start : start + 100]
+            self.conn.execute(
+                f"""
+                INSERT OR REPLACE INTO fundamentals ({quoted_columns})
+                VALUES
+                """
+                + ", ".join(row_values for _ in batch),
+                tuple(value for row in batch for value in row.values()),
+            )
+        self.conn.commit()
+
+    def update_all(self):
+        symbols = self.conn.execute(
+            """
+            SELECT s.symbol, f.deep_updated_at
+            FROM stocks AS s
+            LEFT JOIN fundamentals AS f ON f.symbol = s.symbol
+            ORDER BY s.symbol
+            """
+        ).fetchall()
+        successful_updates = 0
+        daily_updates = []
+        deep_updates = []
+
+        with ThreadPoolExecutor(max_workers=FUNDAMENTAL_UPDATE_WORKERS) as executor:
+            futures = {}
+            for symbol, last_deep_update in symbols:
+                refresh_deep = self.deep_data_refresh_due(last_deep_update)
+                if refresh_deep:
+                    print(f"Fetching full deep data for {symbol}...")
+                else:
                     print(
-                        f"⏭️ {sym} deep fundamentals are still fresh. "
-                        "Updating daily metrics only..."
+                        f"{symbol} deep fundamentals are still fresh. "
+                        "Updating daily metrics..."
                     )
-                    try:
-                        ticker = yf.Ticker(f"{sym}.NS")
-                        info = ticker.info
-                        mcap = info.get("marketCap", 0) / 10000000
-                        pe = info.get("trailingPE")
-                        
-                        self.conn.execute(
-                            "UPDATE fundamentals SET market_cap = ?, pe = ?, updated_at = CURRENT_TIMESTAMP WHERE symbol = ?",
-                            (mcap, pe, sym)
-                        )
-                        self.conn.commit()
-                    except Exception as e:
-                        print(f"Failed to update daily metrics for {sym}: {e}")
-                    continue 
-                    
-            print(f"📥 Fetching Full Deep Data for {sym}...")
-            data = self.get_stock_data(sym)
-            if data:
-                keys = data.keys()
-                query = f"INSERT OR REPLACE INTO fundamentals ({','.join(keys)}) VALUES ({','.join(['?']*len(keys))})"
-                self.conn.execute(query, list(data.values()))
-                self.conn.commit()
-            
-            if (i + 1) % 5 == 0: time.sleep(1)
+                futures[executor.submit(self._fetch_update, symbol, refresh_deep)] = (
+                    symbol,
+                    refresh_deep,
+                )
+
+            for future in as_completed(futures):
+                symbol, refresh_deep = futures[future]
+                try:
+                    data, error = future.result()
+                except Exception as exc:
+                    data, error = None, str(exc)
+
+                if error:
+                    print(f"Failed to update {symbol}: {error}")
+                elif data is None:
+                    print(f"Failed to update {symbol}: no data returned")
+                elif refresh_deep:
+                    deep_updates.append(data)
+                    successful_updates += 1
+                else:
+                    daily_updates.append(data)
+                    successful_updates += 1
+
+        self._save_daily_updates(daily_updates)
+        self._save_deep_updates(deep_updates)
+        print(
+            f"Successfully updated {successful_updates} of {len(symbols)} stocks."
+        )
+
+    def close(self):
+        self.conn.close()
+
 
 if __name__ == "__main__":
     engine = FundamentalEngineV2()
-    engine.update_all()
-    engine.conn.close()
-    print("✅ Database fully updated with Level 1-10 metrics!")
+    try:
+        engine.update_all()
+    finally:
+        engine.close()
+    print("Database fully updated with Level 1-10 metrics!")

@@ -74,8 +74,10 @@ python src\update_daily.py
 Daily price history is backfilled to a ten-year start date where Yahoo Finance
 has data. Subsequent runs refresh the most recent seven calendar days and
 upsert newer or corrected rows, rather than downloading all ten years each
-day. Stocks listed more recently have shorter histories. Symbols with no data
-or download errors are reported in the update logs.
+day. Price and fundamentals requests use bounded concurrency to reduce update
+time while keeping database writes serialized. Stocks listed more recently
+have shorter histories. Symbols with no data or download errors are reported
+in the update logs.
 
 Run the annual equal-weight backtest with:
 

@@ -66,6 +66,64 @@ class FundamentalFreshnessTests(unittest.TestCase):
         finally:
             os.remove(db_path)
 
+    def test_update_all_batches_fresh_metrics_and_deep_refreshes(self):
+        handle, db_path = tempfile.mkstemp(suffix=".db")
+        os.close(handle)
+        try:
+            with closing(sqlite3.connect(db_path)) as conn:
+                with conn:
+                    conn.execute(
+                        "CREATE TABLE stocks (symbol TEXT PRIMARY KEY)"
+                    )
+                    conn.executemany(
+                        "INSERT INTO stocks (symbol) VALUES (?)",
+                        [("AAA",), ("BBB",)],
+                    )
+
+            with patch.object(fundamentals_v2, "DB_PATH", db_path):
+                engine = fundamentals_v2.FundamentalEngineV2()
+
+            try:
+                engine.conn.execute(
+                    """
+                    INSERT INTO fundamentals (symbol, deep_updated_at)
+                    VALUES (?, ?)
+                    """,
+                    ("AAA", pd.Timestamp.now(tz="UTC").isoformat()),
+                )
+                engine.conn.commit()
+
+                class FakeTicker:
+                    info = {"marketCap": 30000000, "trailingPE": 12}
+
+                deep_data = {
+                    "symbol": "BBB",
+                    "company": "Beta",
+                    "market_cap": 42,
+                    "pe": 8,
+                    "deep_updated_at": pd.Timestamp.now(tz="UTC").isoformat(),
+                }
+                with patch.object(
+                    fundamentals_v2.yf, "Ticker", return_value=FakeTicker()
+                ), patch.object(
+                    engine, "get_stock_data", return_value=deep_data
+                ):
+                    engine.update_all()
+
+                rows = {
+                    row[0]: (row[1], row[2])
+                    for row in engine.conn.execute(
+                        "SELECT symbol, market_cap, pe FROM fundamentals"
+                    ).fetchall()
+                }
+            finally:
+                engine.close()
+
+            self.assertEqual(rows["AAA"], (3, 12))
+            self.assertEqual(rows["BBB"], (42, 8))
+        finally:
+            os.remove(db_path)
+
 
 if __name__ == "__main__":
     unittest.main()

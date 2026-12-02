@@ -2,6 +2,8 @@ import os
 import sqlite3
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from contextlib import closing
 from datetime import date
@@ -145,6 +147,40 @@ class DownloadAllPricesTests(unittest.TestCase):
             ).fetchone()[0]
         self.assertEqual(rows_saved, 501)
         self.assertEqual(row_count, 501)
+
+    def test_symbol_history_requests_run_concurrently(self):
+        with closing(sqlite3.connect(self.db_path)) as conn:
+            with conn:
+                conn.executemany(
+                    "INSERT INTO stocks (symbol) VALUES (?)",
+                    [(f"STOCK{i}",) for i in range(6)],
+                )
+
+        state = {"active": 0, "maximum": 0}
+        lock = threading.Lock()
+
+        class SlowTicker:
+            def history(self, start, end=None, auto_adjust=True):
+                with lock:
+                    state["active"] += 1
+                    state["maximum"] = max(state["maximum"], state["active"])
+                try:
+                    time.sleep(0.1)
+                    return history(["2026-11-30"], [10])
+                finally:
+                    with lock:
+                        state["active"] -= 1
+
+        stock_data = StockData(
+            db_path=self.db_path,
+            ticker_factory=lambda _symbol: SlowTicker(),
+        )
+        try:
+            stock_data.update_all_stocks(today=date(2026, 12, 1))
+        finally:
+            stock_data.close()
+
+        self.assertGreater(state["maximum"], 1)
 
 
 if __name__ == "__main__":
